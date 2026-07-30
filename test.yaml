@@ -1,0 +1,50 @@
+esphome:
+  name: file-image-test
+
+esp32:
+  board: esp32-s3-devkitc-1
+  framework:
+    type: esp-idf
+
+logger:
+
+spi:
+  clk_pin: 12
+  mosi_pin: 11
+
+display:
+  - platform: ili9xxx
+    id: main_lcd
+    model: ili9342
+    cs_pin: 10
+    dc_pin: 13
+    reset_pin: 21
+    invert_colors: true
+    lambda: |-
+      it.image(0, 0, id(sanctuary));
+
+external_components:
+  - source:
+      type: local
+      path: components
+    components: [file_image]
+
+# A single static image loaded from the SD card at boot.
+file_image:
+  - id: sanctuary
+    path: /sdcard/img/sanctuary.jpg
+    format: JPEG
+    type: RGB565
+    resize: 360x360
+
+  # A photo-frame slideshow: point at a directory and let it cycle every 15s.
+  - id: slideshow
+    path: /sdcard/photos
+    format: JPEG
+    type: RGB565
+    resize: 360x360
+    update_interval: 15s
+    on_load_finished:
+      - logger.log: "Slideshow advanced"
+    on_error:
+      - logger.log: "Slideshow image failed to load"
