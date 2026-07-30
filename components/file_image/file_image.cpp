@@ -193,7 +193,7 @@ void FileImage::loop() {
   if (this->unread_ > 0) {
     int consumed = this->feed_data(this->read_buffer_, this->unread_);
     if (consumed < 0) {
-      ESP_LOGE(TAG, "Error decoding image: %s", runtime_image::decode_error_to_string(consumed));
+      ESP_LOGE(TAG, "Error decoding image: %d", consumed);
       this->close_file_();
       this->load_error_callback_.call();
       return;
