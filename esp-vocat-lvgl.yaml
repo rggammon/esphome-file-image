@@ -1,0 +1,162 @@
+# Example: show an SD-card JPEG in a circular LVGL image widget, with a ring
+# around it — the pattern used on the round ESP-VoCat display.
+#
+# No secrets and no Wi-Fi: flash and view over USB serial.
+#
+#     esphome run esp-vocat-lvgl.yaml
+#
+# Put a JPEG on a FAT32 microSD at /sdcard/sdcard/sanctuary.jpg (i.e. a folder
+# named "sdcard" in the card root — the card itself mounts at /sdcard). Resize
+# the source to roughly display size (e.g. 720x720) so it decodes quickly; an
+# 8-megapixel phone photo takes tens of seconds, a 720px one well under a second.
+#
+# Key pattern:
+#   1. file_image decodes the JPEG into an image::Image.
+#   2. An LVGL `image` widget draws it (src: <file_image id>).
+#   3. file_image's on_load_finished calls lvgl.image.update to refresh the
+#      widget once the decode completes (the buffer is empty until then).
+#   4. radius + clip_corner on the widget crop the square photo to a circle.
+
+substitutions:
+  name: esp-vocat-lvgl-photo
+
+esphome:
+  name: ${name}
+  min_version: 2026.6.0
+
+esp32:
+  board: esp32-s3-devkitc-1
+  variant: esp32s3
+  flash_size: 16MB
+  framework:
+    type: esp-idf
+    sdkconfig_options:
+      CONFIG_ESP32S3_DEFAULT_CPU_FREQ_240: "y"
+      CONFIG_ESP32S3_DATA_CACHE_64KB: "y"
+      CONFIG_SPIRAM_FETCH_INSTRUCTIONS: "y"
+      CONFIG_SPIRAM_RODATA: "y"
+      CONFIG_ESP32S3_INSTRUCTION_CACHE_16KB: "y"
+      # Long file names on the SD card (FAT LFN).
+      CONFIG_FATFS_LFN_STACK: "y"
+    advanced:
+      # ESPHome strips fatfs and VFS dir support by default; re-enable both so
+      # fopen()/opendir() work on the mounted card.
+      include_builtin_idf_components: ["fatfs", "spiffs"]
+      disable_vfs_support_termios: false
+      disable_vfs_support_select: false
+      disable_vfs_support_dir: false
+
+psram:
+  mode: octal
+  speed: 80MHz
+
+logger:
+  level: DEBUG
+  hardware_uart: USB_SERIAL_JTAG
+
+external_components:
+  # file_image from this repo's working tree.
+  - source:
+      type: local
+      path: components
+    components: [file_image]
+    refresh: 0s
+  # Mounts the microSD at /sdcard.
+  - source: github://n-serrette/esphome_sd_card@v0.2.0
+    components: [sd_mmc_card]
+  # The ESP-VOCAT display model isn't in a stable ESPHome release yet; pull it
+  # from the open PR until it lands. (Remove this entry once it is released.)
+  - source: github://pr#17679
+    components: [mipi_spi]
+    refresh: 1h
+
+# GPIO9 (active-LOW load switch) powers the LCD + SD-card rail. Enable it at boot
+# so the card is powered before sd_mmc_card mounts and the display initialises.
+power_supply:
+  - id: lcd_power
+    enable_on_boot: true
+    pin:
+      number: GPIO9
+      inverted: true
+
+# microSD slot — 1-bit SDMMC. Pin mapping per the VoCat v1.2 schematic.
+sd_mmc_card:
+  id: sd_card
+  clk_pin: GPIO16
+  cmd_pin: GPIO38
+  data0_pin: GPIO17
+  mode_1bit: true
+
+# QSPI bus + ST77916 360x360 round display.
+spi:
+  - id: qspi_bus
+    type: quad
+    clk_pin: GPIO18
+    data_pins: [GPIO46, GPIO13, GPIO11, GPIO12]
+
+display:
+  - platform: mipi_spi
+    id: round_display
+    spi_id: qspi_bus
+    model: ESP-VOCAT
+    update_interval: never
+
+output:
+  - platform: ledc
+    id: backlight_output
+    pin: GPIO44
+
+light:
+  - platform: monochromatic
+    name: "Backlight"
+    id: display_backlight
+    output: backlight_output
+    restore_mode: ALWAYS_ON
+
+# Decode the JPEG from the SD card into an RGB565 image, sized to sit inside the
+# ring. If the colours look swapped on your panel, add: byte_order: big_endian
+file_image:
+  - id: sd_photo
+    path: /sdcard/sdcard/sanctuary.jpg
+    format: JPEG
+    type: RGB565
+    resize: 300x300
+    on_load_finished:
+      - lvgl.image.update:
+          id: photo_img
+          src: sd_photo
+    on_error:
+      - logger.log:
+          format: "file_image: failed to load the image"
+          level: WARN
+
+lvgl:
+  displays:
+    - round_display
+  pages:
+    - id: photo_page
+      bg_color: 0x000000
+      widgets:
+        # Decorative ring around the rim, so the circular photo sits within it.
+        - arc:
+            align: CENTER
+            width: 352
+            height: 352
+            arc_width: 12
+            min_value: 0
+            max_value: 100
+            value: 100
+            adjustable: false
+            arc_color: 0x202020
+            indicator:
+              arc_color: 0x33AAFF
+              arc_width: 12
+        # The SD photo, clipped to a circle and centered inside the ring. Its
+        # buffer is empty until the decode finishes, at which point
+        # file_image's on_load_finished calls lvgl.image.update (above).
+        - image:
+            id: photo_img
+            align: CENTER
+            src: sd_photo
+            radius: 150
+            clip_corner: true

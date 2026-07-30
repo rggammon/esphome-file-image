@@ -103,6 +103,44 @@ Free the decoded image buffer.
 - file_image.release: sanctuary
 ```
 
+## Examples
+
+- [`esp-vocat-test.yaml`](esp-vocat-test.yaml) — minimal, secrets-free repro that
+  decodes an SD-card JPEG (no display), for flashing and reading the decode over
+  USB serial.
+- [`esp-vocat-lvgl.yaml`](esp-vocat-lvgl.yaml) — shows the decoded photo in a
+  **circular LVGL image widget** with a ring around it, on a round display.
+
+### Displaying in LVGL
+
+Point an LVGL `image` widget at the `file_image` id, and refresh it from
+`on_load_finished` (the widget's buffer is empty until the decode completes).
+Use `radius` + `clip_corner` to crop a square photo to a circle:
+
+```yaml
+file_image:
+  - id: sd_photo
+    path: /sdcard/photo.jpg
+    format: JPEG
+    type: RGB565
+    resize: 300x300
+    on_load_finished:
+      - lvgl.image.update:
+          id: photo_img
+          src: sd_photo
+
+lvgl:
+  pages:
+    - id: photo_page
+      widgets:
+        - image:
+            id: photo_img
+            align: CENTER
+            src: sd_photo
+            radius: 150
+            clip_corner: true
+```
+
 ## License
 
 MIT — see [LICENSE](LICENSE).
