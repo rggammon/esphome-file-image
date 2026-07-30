@@ -1,0 +1,116 @@
+# Minimal hardware repro for the file_image component on the ESP-VoCat.
+#
+# Purpose: reproduce (and capture a serial backtrace for) the JPEG decode path
+# on real hardware, with NO secrets and NO Wi-Fi. Flash and monitor over USB
+# serial from the PC:
+#
+#     esphome run esp-vocat-test.yaml            # build + flash + serial logs
+#
+# It strips everything not needed for the test (no display, battery, audio,
+# LVGL, Wi-Fi, API or OTA) so it builds fast against a shipped ESPHome release
+# and isolates the SD-card + file_image code paths.
+#
+# Put a JPEG on a FAT32 microSD at /sdcard/sdcard/sanctuary.jpg (a "sdcard"
+# folder in the card root), insert it, then flash. Watch the log for either
+# "file_image: sanctuary.jpg decoded OK" or a crash backtrace.
+
+substitutions:
+  name: esp-vocat-fileimage-test
+
+esphome:
+  name: ${name}
+  min_version: 2026.6.0
+
+esp32:
+  board: esp32-s3-devkitc-1
+  variant: esp32s3
+  flash_size: 16MB
+  framework:
+    type: esp-idf
+    sdkconfig_options:
+      CONFIG_ESP32S3_DEFAULT_CPU_FREQ_240: "y"
+      CONFIG_ESP32S3_DATA_CACHE_64KB: "y"
+      CONFIG_SPIRAM_FETCH_INSTRUCTIONS: "y"
+      CONFIG_SPIRAM_RODATA: "y"
+      CONFIG_ESP32S3_INSTRUCTION_CACHE_16KB: "y"
+      # Long file names on the SD card (FAT LFN).
+      CONFIG_FATFS_LFN_STACK: "y"
+    advanced:
+      # ESPHome excludes fatfs and disables VFS dir support by default to save
+      # memory; re-enable both so fopen()/opendir() work on the mounted card.
+      include_builtin_idf_components: ["fatfs", "spiffs"]
+      disable_vfs_support_termios: false
+      disable_vfs_support_select: false
+      disable_vfs_support_dir: false
+
+psram:
+  mode: octal
+  speed: 80MHz
+
+# GPIO9 (BSP_LCD_EN, active-LOW load switch) powers the LCD + SD-card rail.
+# Enable it at boot so the card is powered before sd_mmc_card mounts.
+power_supply:
+  - id: lcd_power
+    enable_on_boot: true
+    pin:
+      number: GPIO9
+      inverted: true
+
+# The VoCat repurposes the UART0 pins (GPIO43/44) for the LED/backlight, so its
+# USB port is the ESP32-S3 native USB-Serial-JTAG. If you build this on a plain
+# devkit whose USB is a UART bridge, change this to UART0.
+logger:
+  level: VERBOSE
+  hardware_uart: USB_SERIAL_JTAG
+
+external_components:
+  # file_image from this repo's working tree (so a local edit is tested before
+  # it's pushed). Change to a github:// source to pin a published version.
+  - source:
+      type: local
+      path: components
+    components: [file_image]
+    refresh: 0s
+  # Mounts the microSD at /sdcard. (Mainline sd_storage isn't released yet.)
+  - source: github://n-serrette/esphome_sd_card@v0.2.0
+    components: [sd_mmc_card]
+
+# microSD slot — 1-bit SDMMC. Pin mapping per the VoCat v1.2 schematic.
+sd_mmc_card:
+  id: sd_card
+  clk_pin: GPIO16
+  cmd_pin: GPIO38
+  data0_pin: GPIO17
+  mode_1bit: true
+
+# A display is required by the image -> runtime_image dependency chain. The
+# VoCat's real display (mipi_spi "ESP-VOCAT") needs an unreleased PR, so for this
+# stock-release repro we declare a placeholder SPI display purely to satisfy the
+# dependency. It is not physically wired here and nothing is drawn to it — the
+# file_image decode does not need a display to run.
+spi:
+  - id: spi_bus
+    clk_pin: GPIO12
+    mosi_pin: GPIO11
+
+display:
+  - platform: ili9xxx
+    model: ili9342
+    cs_pin: GPIO10
+    dc_pin: GPIO13
+    reset_pin: GPIO21
+    invert_colors: false
+
+# Decode a JPEG from the SD card at boot into an RGB565 image buffer.
+file_image:
+  - id: sd_photo
+    path: /sdcard/sdcard/sanctuary.jpg
+    format: JPEG
+    type: RGB565
+    resize: 360x360
+    on_load_finished:
+      - logger.log: "file_image: sanctuary.jpg decoded OK"
+    on_error:
+      - logger.log:
+          format: "file_image: FAILED to open/decode the image"
+          level: WARN
